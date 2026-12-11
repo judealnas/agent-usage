@@ -1,4 +1,4 @@
-; Preserve the preference across upgrades, but remove our PATH entry on uninstall.
+; Preserve PATH and startup registration across upgrades, and remove them on uninstall.
 ; These maintenance modes exit before starting Tauri or the single-instance plugin.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
@@ -7,6 +7,7 @@
       MessageBox MB_OK|MB_ICONSTOP "Could not remove the Agent Usage CLI PATH entry. Uninstall was stopped; please disable the CLI in Settings and try again."
       Abort
     ${EndIf}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "com.judealnas.agentusagegui"
   ${EndIf}
 !macroend
 

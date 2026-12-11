@@ -28,6 +28,7 @@ async function setup(cli = {supported:true,available:true,enabled:false,managed:
   const win = dom.window;
   const calls=[];
   const resizeRequests=[];
+  let startup={enabled:false,minimized:false};
   let nativeSize={width:425,height:325};
   const appWindow={
     innerSize:async()=>nativeSize,
@@ -46,6 +47,8 @@ async function setup(cli = {supported:true,available:true,enabled:false,managed:
     calls.push({command,args});
     if(command==="get_meta")return {providers:[{id:"codex",name:"Codex"},{id:"claude",name:"Claude"}],codex_efforts:["low","high"]};
     if(command==="get_cli_status") return structuredClone(cli);
+    if(command==="get_startup_settings") return structuredClone(startup);
+    if(command==="set_startup_settings"){startup={...args};return structuredClone(startup);}
     if(command==="set_cli_enabled"){ if(cli.conflicts.length && args.enabled) throw new Error("Independent CLI found"); cli.enabled=args.enabled; cli.managed=args.enabled; return structuredClone(cli); }
     if(command==="get_settings")return structuredClone(settings);
     if(command==="save_entry"){
@@ -198,6 +201,53 @@ test("failed automatic save restores the saved value and shows an error", async(
     assert.equal(t.input("Red at (% used)").disabled,false);
     assert.match(t.doc.querySelector(".general-settings > .form-error").textContent,/Disk unavailable/);
   }finally{t.dom.window.close();}
+});
+
+test("login startup saves both options and restores the saved state after a Windows error", async () => {
+  const t = await setup();
+  try {
+    t.button("Settings").click();
+    await settle();
+    const controls = () => t.doc.querySelectorAll(".startup-settings input");
+    let [login, minimized] = controls();
+    assert.equal(login.checked, false);
+    assert.equal(minimized.disabled, true);
+    login.click();
+    await settle();
+    assert.equal(minimized.disabled, false);
+    minimized.click();
+    await settle();
+    const updates = () => t.calls.filter(c => c.command === "set_startup_settings");
+    assert.equal(updates().at(-1).args.minimized, true);
+
+    t.button("Settings").click();
+    t.button("Settings").click();
+    await settle();
+    [login, minimized] = controls();
+    assert.equal(login.checked, true);
+    assert.equal(minimized.checked, true);
+
+    const invoke = t.win.host.invoke;
+    t.win.host.invoke = async (command, args) => {
+      if (command === "set_startup_settings") throw new Error("Access denied");
+      return invoke(command, args);
+    };
+    login.click();
+    await settle();
+    assert.equal(login.checked, true);
+    assert.equal(minimized.checked, true);
+    assert.match(t.doc.querySelector(".startup-settings .form-error").textContent, /Access denied/);
+
+    t.win.host.invoke = invoke;
+    login.click();
+    await settle();
+    assert.equal(updates().at(-1).args.enabled, false);
+    assert.equal(updates().at(-1).args.minimized, false);
+    assert.equal(minimized.checked, false);
+    assert.equal(minimized.disabled, true);
+  } finally {
+    t.dom.window.close();
+  }
 });
 
 test("tray settings live in provider configuration and respect Save, Cancel, and save failures", async()=>{

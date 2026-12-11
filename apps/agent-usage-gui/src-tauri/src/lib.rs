@@ -4,6 +4,7 @@ mod migration;
 mod requests;
 #[allow(dead_code)] // Legacy schema retained for migration and its regression tests.
 mod settings;
+mod startup;
 mod tray;
 
 use std::collections::HashMap;
@@ -396,12 +397,27 @@ fn remove_entry(app: AppHandle, state: State<AppState>, id: String) -> Result<Se
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    let start_minimized = cfg!(windows)
+        && std::env::args_os().nth(1).as_deref() == Some(startup::MINIMIZED_ARG.as_ref());
+    if start_minimized {
+        for window in &mut context.config_mut().app.windows {
+            if window.label == "main" {
+                window.visible = false;
+                window.focus = false;
+            }
+        }
+    }
     migration::migrate(&context.config().identifier)
         .expect("Could not migrate existing Agent Usage settings; original files were preserved");
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !matches!(
+                args.get(1).map(String::as_str),
+                Some(startup::LOGIN_ARG | startup::MINIMIZED_ARG)
+            ) {
+                tray::show_window(app);
+            }
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -428,11 +444,19 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let settings_path = Settings::default_path();
             let settings = Settings::load(&settings_path).map_err(std::io::Error::other)?;
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(settings.pinned);
+                #[cfg(windows)]
+                if start_minimized {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        ShowWindow, SW_SHOWMINNOACTIVE,
+                    };
+                    // Show directly in the taskbar without displaying or focusing the window first.
+                    unsafe { ShowWindow(window.hwnd()?.0.cast(), SW_SHOWMINNOACTIVE) };
+                }
             }
             app.manage(AppState {
                 settings_path,
@@ -456,6 +480,8 @@ pub fn run() {
             get_meta,
             get_cli_status,
             set_cli_enabled,
+            startup::get_startup_settings,
+            startup::set_startup_settings,
             open_repository,
             get_settings,
             start,

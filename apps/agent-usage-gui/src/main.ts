@@ -486,6 +486,56 @@ function enableDragging(card: HTMLElement, header: HTMLElement): void {
 
 // ---- Settings view ----
 
+interface StartupSettings {
+  enabled: boolean;
+  minimized: boolean;
+}
+
+function startupSettings(): HTMLElement {
+  const section = el("div", "settings-option startup-settings");
+  const checkbox = (text: string) => {
+    const label = el("label", "switch");
+    const input = el("input");
+    input.type = "checkbox";
+    label.append(input, el("span", undefined, text));
+    return { label, input };
+  };
+  const login = checkbox("Start on login");
+  const minimized = checkbox("Start minimized");
+  const error = el("p", "form-error");
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+
+  let saved: StartupSettings | undefined;
+  const update = async (next?: StartupSettings) => {
+    login.input.disabled = minimized.input.disabled = true;
+    error.hidden = true;
+    try {
+      saved = next
+        ? await invoke<StartupSettings>("set_startup_settings", { ...next })
+        : await invoke<StartupSettings>("get_startup_settings");
+    } catch (reason) {
+      error.textContent = String(reason);
+      error.hidden = false;
+    } finally {
+      login.input.checked = saved?.enabled ?? false;
+      minimized.input.checked = saved?.minimized ?? false;
+      login.input.disabled = !saved;
+      minimized.input.disabled = !saved?.enabled;
+    }
+  };
+  const save = () => void update({
+    enabled: login.input.checked,
+    minimized: login.input.checked && minimized.input.checked,
+  });
+  login.input.addEventListener("change", save);
+  minimized.input.addEventListener("change", save);
+  section.append(el("h3", undefined, "Startup"), login.label, minimized.label,
+    el("p", "setting-help", "These options apply when you sign in to Windows."), error);
+  void update();
+  return section;
+}
+
 interface CliStatus {
   supported: boolean;
   available: boolean;
@@ -655,7 +705,7 @@ function renderSettings(): void {
   const trayOption = el("div", "settings-option");
   trayOption.append(el("h3", undefined, "System tray"), trayLabel,
     el("p", "setting-help", "Closing keeps monitoring running. Use Quit in the tray menu to exit. Choose tray entries inside each provider’s configuration."));
-  general.append(colors, polling, trayOption, cliSettings());
+  general.append(colors, polling, trayOption, startupSettings(), cliSettings());
   const providers = el("div", "settings-section");
   for (const entry of settings.providers) {
     const button = el("button", "provider-entry", providerName(entry.id));

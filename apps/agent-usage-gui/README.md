@@ -103,8 +103,14 @@ icon to restore the window; right-click for Open, Refresh this entry, or Quit.
 With no entries selected, an ordinary app icon provides Open and Quit.
 
 **Settings > General > Close to system tray** is enabled by default. Turn it off
-to exit when closing the window. **Quit** always exits. This does not enable
-starting automatically with Windows.
+to exit when closing the window. **Quit** always exits.
+
+### Startup
+
+In **Settings > General > Startup**, turn on **Start on login** to launch Agent
+Usage when you sign in to Windows. Turn on **Start minimized** to keep the window
+in the taskbar at sign-in. Open it from the taskbar or system tray. Both options
+are off by default.
 
 **Each card** shows one provider: a bar for each rate-limit window, the
 percent used, and a countdown to the reset.
