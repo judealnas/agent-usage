@@ -64,6 +64,10 @@ pub struct QuotaGroup {
     pub plan: Option<String>,
     pub metrics: Vec<serde_json::Value>,
     pub limit_reached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordinary_usage_allowed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_limit_reached_type: Option<String>,
 }
 
 pub fn read(path: &Path) -> io::Result<Snapshot> {

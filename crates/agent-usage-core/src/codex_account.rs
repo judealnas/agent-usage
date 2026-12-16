@@ -147,6 +147,7 @@ pub fn parse(value: &Value) -> SourceReport {
         }
     };
     report.error = None;
+    let ordinary_usage_allowed = value["ordinaryUsageAllowed"].as_bool();
     for (key, value) in entries {
         let mut group = QuotaGroup {
             key,
@@ -154,9 +155,14 @@ pub fn parse(value: &Value) -> SourceReport {
             limit_name: value["limitName"].as_str().map(str::to_owned),
             plan: value["planType"].as_str().map(str::to_owned),
             metrics: vec![],
-            ordinary_usage_allowed: value["ordinaryUsageAllowed"].as_bool(),
+            ordinary_usage_allowed: ordinary_usage_allowed
+                .or_else(|| value["ordinaryUsageAllowed"].as_bool()),
             spend_control_reached: value["spendControlReached"].as_bool(),
-            rate_limit_reached_type: value["rateLimitReachedType"].as_str().map(str::to_owned),
+            rate_limit_reached_type: value["rateLimitReachedType"]
+                .as_str()
+                .map(str::trim)
+                .filter(|reason| !reason.is_empty())
+                .map(str::to_owned),
             error: None,
         };
         if !value.is_object() {

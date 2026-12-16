@@ -58,7 +58,7 @@ interface SourceReport {
   source: string; fetched_at: number; error: string | null;
   groups: { key: string; limit_id: string | null; limit_name: string | null;
     plan: string | null; metrics: Metric[]; error: string | null;
-    ordinary_usage_allowed: boolean | null; spend_control_reached: boolean | null;
+    ordinary_usage_allowed: boolean | null;
     rate_limit_reached_type: string | null }[];
 }
 interface EntryReport { entry_id: string; generation: number; report: Report | null; source_report: SourceReport | null }
@@ -382,8 +382,7 @@ function updateCard(id: ProviderId): void {
         section.append(el("h3", undefined, group.limit_name ?? group.limit_id ?? group.key));
         if (group.plan) section.append(el("div", "metric-sub", group.plan));
         section.append(...group.metrics.map(metric => renderMetric(metric, good.fetched_at)));
-        if (group.ordinary_usage_allowed === false) section.append(el("div", "message", "Ordinary usage is not allowed."));
-        if (group.spend_control_reached === true) section.append(el("div", "message", "Spend control reached."));
+        if (group.ordinary_usage_allowed === false) section.append(el("div", "message", "Included usage is blocked."));
         if (group.rate_limit_reached_type) section.append(el("div", "message", `Limit reached: ${group.rate_limit_reached_type}`));
         if (group.error) section.append(el("div", "message error", group.error));
         body.append(section);
@@ -957,7 +956,7 @@ async function init(): Promise<void> {
           provider: entry.id, plan: null, fetched_at: source.fetched_at,
           groups: source.groups,
           error: null, details: {},
-          limit_reached: source.groups.some(g => g.ordinary_usage_allowed === false || g.spend_control_reached === true || g.rate_limit_reached_type !== null),
+          limit_reached: source.groups.some(g => g.ordinary_usage_allowed === false || Boolean(g.rate_limit_reached_type)),
           metrics: source.groups.flatMap(g => g.metrics.map(metric => ({...metric, label: `${g.limit_name ?? g.limit_id ?? g.key} · ${metric.label}`}))),
         };
       }

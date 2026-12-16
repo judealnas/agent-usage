@@ -164,6 +164,26 @@ test("obsolete reports are ignored and elapsed reset times retain measured usage
   }finally{t.dom.window.close();}
 });
 
+test("Codex shows included usage and rate limit warnings independently of spend control", async()=>{
+  const t=await setup();
+  try {
+    const show = (allowed, reason) => {
+      t.win.host.listener({payload:{entry_id:"entry-1",generation:0,report:null,source_report:{
+        error:null,fetched_at:0,groups:[{
+          limit_id:"codex",limit_name:null,error:null,metrics:[],
+          ordinary_usage_allowed:allowed,spend_control_reached:true,rate_limit_reached_type:reason,
+        }],
+      }}});
+      return t.doc.querySelector(".card-body").textContent;
+    };
+    assert.doesNotMatch(show(true, null), /spend control|limit reached|included usage is blocked/i);
+    assert.match(show(false, null), /Included usage is blocked/);
+    assert.match(show(true, "rate_limit_reached"), /Limit reached: rate_limit_reached/);
+  } finally {
+    t.win.close();
+  }
+});
+
 test("CLI conflict disables enabling and Check again rechecks without changing installations", async()=>{
   const cli={supported:true,available:true,enabled:false,managed:false,conflicts:["C:\\Tools\\agent-usage-cli.exe"]};
   const t=await setup(cli);try{

@@ -113,6 +113,8 @@ impl UsageCache {
                     .filter_map(|m| serde_json::to_value(m).ok())
                     .collect(),
                 limit_reached: report.limit_reached,
+                ordinary_usage_allowed: None,
+                rate_limit_reached_type: None,
             }])
         } else {
             payload
@@ -132,8 +134,9 @@ impl UsageCache {
                                 .filter_map(|m| serde_json::to_value(m).ok())
                                 .collect(),
                             limit_reached: group.ordinary_usage_allowed == Some(false)
-                                || group.spend_control_reached == Some(true)
                                 || group.rate_limit_reached_type.is_some(),
+                            ordinary_usage_allowed: group.ordinary_usage_allowed,
+                            rate_limit_reached_type: group.rate_limit_reached_type.clone(),
                         })
                         .collect()
                 })
@@ -179,6 +182,57 @@ impl UsageCache {
 mod tests {
     use super::*;
     use agent_usage_core::{Metric, Provider, UsageReport};
+
+    #[test]
+    fn codex_snapshot_distinguishes_included_usage_from_spend_control() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(agent_usage_snapshot::FILE_NAME);
+        let mut settings = Settings::default();
+        let entry_id = settings
+            .upsert(crate::EntryDraft {
+                id: None,
+                name: None,
+                config: Configuration::CodexAccount {
+                    options: Default::default(),
+                },
+            })
+            .unwrap();
+        let generation = settings.provider(&entry_id).unwrap().generation;
+        let mut cache = UsageCache::load(path.clone(), &settings);
+
+        for (allowed, rate_reason, limited) in [
+            (Some(true), None, false),
+            (None, None, false),
+            (Some(false), None, true),
+            (Some(true), Some("rate_limit_reached"), true),
+        ] {
+            let report = agent_usage_core::codex_account::parse(&serde_json::json!({
+                "ordinaryUsageAllowed": allowed,
+                "rateLimits": {
+                    "primary": {"usedPercent": 14},
+                    "spendControlReached": true,
+                    "rateLimitReachedType": rate_reason,
+                }
+            }));
+            cache.record(
+                &EntryReport {
+                    entry_id: entry_id.clone(),
+                    generation,
+                    report: None,
+                    source_report: Some(report),
+                },
+                Utc::now(),
+            );
+
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("spend_control"));
+            let saved = agent_usage_snapshot::read(&path).unwrap();
+            let group = &saved.entries[0].usage.as_ref().unwrap()[0];
+            assert_eq!(group.limit_reached, limited);
+            assert_eq!(group.ordinary_usage_allowed, allowed);
+            assert_eq!(group.rate_limit_reached_type.as_deref(), rate_reason);
+        }
+    }
 
     #[test]
     fn schedule_changes_and_failures_preserve_the_last_measurement() {
