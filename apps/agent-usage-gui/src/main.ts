@@ -544,6 +544,75 @@ interface CliStatus {
   conflicts: string[];
 }
 
+interface McpSetup {
+  executable: string;
+  codex_config: { Ok: string } | { Err: string };
+  claude_config: { Ok: string } | { Err: string };
+}
+
+function mcpSettings(): HTMLElement {
+  const section = el("div", "cli-settings");
+  const help = el("p", "setting-help", "Agent Usage edits the configuration files directly. Each client launches the server command over stdio when it connects to read saved usage.");
+  const serverPath = el("p", "setting-help mcp-config-path");
+  const makeSetup = (client: "codex" | "claude", name: string, details: string) => {
+    const group = el("div", "settings-option");
+    const button = el("button", undefined, `Set up ${name}`);
+    button.type = "button";
+    button.disabled = true;
+    const description = el("p", "setting-help", details);
+    description.id = `mcp-${client}-description`;
+    const target = el("p", "setting-help mcp-config-path");
+    target.id = `mcp-${client}-target`;
+    button.setAttribute("aria-describedby", `${description.id} ${target.id}`);
+    const status = el("p", "setting-help");
+    status.setAttribute("role", "status");
+    status.hidden = true;
+
+    button.onclick = async () => {
+      button.disabled = true;
+      status.hidden = false;
+      status.textContent = "Checking configuration...";
+      try {
+        const result = await invoke<"added" | "already_configured">("configure_mcp", { client });
+        status.textContent = result === "added"
+          ? `Added agent_usage. Open a new ${name} session to use it.`
+          : `agent_usage is already configured for ${name}.`;
+      } catch (error) {
+        status.textContent = String(error);
+      } finally {
+        button.disabled = false;
+      }
+    };
+
+    group.append(description, target, button, status);
+    return {
+      group,
+      show(config: McpSetup["codex_config"]) {
+        if ("Ok" in config) {
+          target.textContent = `User config: ${config.Ok}`;
+          button.disabled = false;
+        } else {
+          target.textContent = config.Err;
+        }
+      },
+    };
+  };
+
+  const codex = makeSetup("codex", "Codex",
+    "Adds [mcp_servers.agent_usage] to config.toml if the entry is missing.");
+  const claude = makeSetup("claude", "Claude Code",
+    "Adds mcpServers.agent_usage to .claude.json if the entry is missing. This applies to all your Claude Code projects.");
+  section.append(el("h3", undefined, "Agent access"), help, serverPath, codex.group, claude.group);
+  void invoke<McpSetup>("get_mcp_setup").then(setup => {
+    serverPath.textContent = `Server command: ${setup.executable}`;
+    codex.show(setup.codex_config);
+    claude.show(setup.claude_config);
+  }).catch(error => {
+    serverPath.textContent = String(error);
+  });
+  return section;
+}
+
 function cliSettings(): HTMLElement {
   const section = el("div", "cli-settings");
   const label = el("label", "switch");
@@ -705,7 +774,7 @@ function renderSettings(): void {
   const trayOption = el("div", "settings-option");
   trayOption.append(el("h3", undefined, "System tray"), trayLabel,
     el("p", "setting-help", "Closing keeps monitoring running. Use Quit in the tray menu to exit. Choose tray entries inside each provider’s configuration."));
-  general.append(colors, polling, trayOption, startupSettings(), cliSettings());
+  general.append(colors, polling, trayOption, startupSettings(), cliSettings(), mcpSettings());
   const providers = el("div", "settings-section");
   for (const entry of settings.providers) {
     const button = el("button", "provider-entry", providerName(entry.id));

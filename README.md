@@ -18,6 +18,23 @@ consumes quota) and the official Codex App Server account query (which does not
 start an inference turn). Inference and Claude queries use undocumented HTTP
 endpoints. See the application READMEs for setup and source selection.
 
+## Cached usage for agents
+
+The GUI bundles `agent-usage-mcp`, a local stdio server with one tool,
+`get_usage_snapshot`. In **Settings → General → Agent access**, select
+**Set up Codex** or **Set up Claude Code**. The app adds an `agent_usage` entry to
+the displayed user configuration file: Codex's `config.toml` or Claude Code's
+`.claude.json`. The buttons can be used again to check an existing entry.
+If the name is already in use for a different configuration, setup reports the
+conflict for you to review. Open a new client session to pick up a new entry.
+Pass an optional `entry_id` to the tool to select a single configured entry.
+
+The GUI saves the snapshot beside its settings. Each entry records the time of
+the last successful update and the next scheduled attempt in UTC. If automatic
+refresh is disabled or the GUI quits cleanly, the next update is empty. If an
+attempt fails, the snapshot retains the last successful measurement. The MCP
+tool only reads the file, so repeated calls use no provider quota.
+
 ## Development
 
 Install Rust and, for the GUI, Node.js, Visual Studio C++ build tools, and WebView2.

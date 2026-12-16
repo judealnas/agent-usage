@@ -1,5 +1,6 @@
 pub mod cli_integration;
 mod entry_settings;
+mod mcp_setup;
 mod migration;
 mod requests;
 #[allow(dead_code)] // Legacy schema retained for migration and its regression tests.
@@ -522,6 +523,8 @@ pub fn run() {
             get_meta,
             get_cli_status,
             set_cli_enabled,
+            mcp_setup::get_mcp_setup,
+            mcp_setup::configure_mcp,
             startup::get_startup_settings,
             startup::set_startup_settings,
             open_repository,

@@ -47,6 +47,12 @@ async function setup(cli = {supported:true,available:true,enabled:false,managed:
     calls.push({command,args});
     if(command==="get_meta")return {providers:[{id:"codex",name:"Codex"},{id:"claude",name:"Claude"}],codex_efforts:["low","high"]};
     if(command==="get_cli_status") return structuredClone(cli);
+    if(command==="get_mcp_setup") return {
+      executable:"C:/Program Files/Agent Usage/agent-usage-mcp.exe",
+      codex_config:{Ok:"C:/Users/example/.codex/config.toml"},
+      claude_config:{Ok:"C:/Users/example/.claude.json"},
+    };
+    if(command==="configure_mcp") return args.client === "codex" ? "added" : "already_configured";
     if(command==="get_startup_settings") return structuredClone(startup);
     if(command==="set_startup_settings"){startup={...args};return structuredClone(startup);}
     if(command==="set_cli_enabled"){ if(cli.conflicts.length && args.enabled) throw new Error("Independent CLI found"); cli.enabled=args.enabled; cli.managed=args.enabled; return structuredClone(cli); }
@@ -73,6 +79,27 @@ async function setup(cli = {supported:true,available:true,enabled:false,managed:
   const submit=async()=>{doc.querySelector("form").dispatchEvent(new win.Event("submit",{bubbles:true,cancelable:true}));await settle();};
   return {dom,win,doc,calls,button,input,change,submit,resizeRequests};
 }
+
+test("MCP setup shows the target files and registers only on a button click", async()=>{
+  const t=await setup();
+  try {
+    t.button("Settings").click();
+    await settle();
+    assert.match(t.doc.body.textContent, /C:\/Users\/example\/\.codex\/config\.toml/);
+    assert.match(t.doc.body.textContent, /C:\/Users\/example\/\.claude\.json/);
+    assert.equal(t.calls.filter(call=>call.command==="configure_mcp").length, 0);
+    t.button("Set up Codex").click();
+    await settle();
+    assert.match(t.doc.body.textContent, /Added agent_usage/);
+    t.button("Set up Claude Code").click();
+    await settle();
+    assert.match(t.doc.body.textContent, /already configured for Claude Code/);
+    assert.deepEqual(t.calls.filter(call=>call.command==="configure_mcp").map(call=>call.args.client),
+      ["codex", "claude"]);
+  } finally {
+    t.win.close();
+  }
+});
 
 test("fitting the height preserves the native width on a scaled display", async()=>{
   const t=await setup();

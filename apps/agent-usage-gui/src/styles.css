@@ -534,6 +534,8 @@ input.invalid {
 .settings-overview .switch { white-space: normal; align-items: flex-start; line-height: 1.5; }
 .settings-overview .switch input { margin-top: 2px; }
 .cli-settings > button { align-self: flex-start; }
+.cli-settings .settings-option > button { align-self: flex-start; }
+.mcp-config-path { overflow-wrap: anywhere; }
 .cli-conflicts { margin: 0; }
 .cli-conflicts { padding-left: 20px; overflow-wrap: anywhere; font-size: 12px; }
 .cli-conflicts:empty, .cli-settings .form-error:empty { display: none; }
