@@ -1,0 +1,17 @@
+[package]
+name = "agent-usage-mcp"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[dependencies]
+agent-usage-snapshot = { path = "../agent-usage-snapshot" }
+chrono = "0.4"
+rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[dev-dependencies]
+tempfile = "3"
