@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 agent-usage-core = { path = "../../../crates/agent-usage-core" }
+agent-usage-snapshot = { path = "../../../crates/agent-usage-snapshot" }
 dirs = "6"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }

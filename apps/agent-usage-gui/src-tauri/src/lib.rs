@@ -6,6 +6,7 @@ mod requests;
 mod settings;
 mod startup;
 mod tray;
+mod usage_cache;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,7 +18,7 @@ use agent_usage_core::{Provider, UsageReport};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use entry_settings::{Configuration, EntryDraft, Preferences, Settings};
+use entry_settings::{Configuration, Entry, EntryDraft, Preferences, Settings};
 
 /// Event carrying one finished `UsageReport` to the frontend.
 const REPORT_EVENT: &str = "usage-report";
@@ -31,6 +32,7 @@ struct AppState {
     /// task from before the restart notices and stops.
     timer_generations: Mutex<HashMap<String, u64>>,
     reports: Mutex<HashMap<String, EntryReport>>,
+    usage_cache: Mutex<usage_cache::UsageCache>,
     tray: Mutex<tray::TrayState>,
 }
 
@@ -49,8 +51,16 @@ impl AppState {
         let mut next = settings.clone();
         change(&mut next)?;
         next.save(&self.settings_path)?;
+        self.usage_cache.lock().unwrap().sync_settings(&next);
         *settings = next.clone();
         Ok(next)
+    }
+
+    fn timer_is_current(&self, entry: &Entry, generation: u64, interval: Duration) -> bool {
+        entry.auto_refresh
+            && (entry.shown || entry.tray_enabled)
+            && entry.interval_seconds.max(1) == interval.as_secs()
+            && self.timer_generations.lock().unwrap().get(&entry.id) == Some(&generation)
     }
 }
 
@@ -63,24 +73,28 @@ struct EntryReport {
 }
 
 fn spawn_fetch(app: AppHandle, provider: String) {
-    tauri::async_runtime::spawn(fetch_now(app, provider));
+    tauri::async_runtime::spawn(fetch_now(app, provider, None));
 }
 
-async fn fetch_now(app: AppHandle, provider: String) {
+async fn fetch_now(app: AppHandle, provider: String, timer: Option<(u64, Duration)>) {
     let state = app.state::<AppState>();
-    let Some(entry) = state.snapshot().provider(&provider).cloned() else {
-        return;
+    let (generation, config) = {
+        let settings = state.settings.lock().unwrap();
+        let Some(entry) = settings.provider(&provider) else {
+            return;
+        };
+        if timer.is_some_and(|(generation, interval)| {
+            !state.timer_is_current(entry, generation, interval)
+        }) || !state
+            .in_flight
+            .lock()
+            .unwrap()
+            .begin(&provider, entry.generation)
+        {
+            return;
+        }
+        (entry.generation, entry.config.clone())
     };
-    if !state
-        .in_flight
-        .lock()
-        .unwrap()
-        .begin(&provider, entry.generation)
-    {
-        return;
-    }
-    let generation = entry.generation;
-    let config = entry.config.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         use agent_usage_core::{
             codex_account::AccountOptions,
@@ -112,6 +126,7 @@ async fn fetch_now(app: AppHandle, provider: String) {
         }
     })
     .await;
+    let completed_at = chrono::Utc::now();
     let retry = state.in_flight.lock().unwrap().finish(&provider);
     if retry {
         spawn_fetch(app.clone(), provider.clone());
@@ -144,6 +159,11 @@ async fn fetch_now(app: AppHandle, provider: String) {
         .lock()
         .unwrap()
         .insert(payload.entry_id.clone(), payload.clone());
+    state
+        .usage_cache
+        .lock()
+        .unwrap()
+        .record(&payload, completed_at);
     let _ = app.emit(REPORT_EVENT, payload);
     drop(settings);
     tray::schedule(&app);
@@ -153,6 +173,7 @@ async fn fetch_now(app: AppHandle, provider: String) {
 /// is shown in the window or tray and set to refresh automatically.
 fn restart_timer(app: &AppHandle, provider: String) {
     let state = app.state::<AppState>();
+    let settings = state.settings.lock().unwrap();
     let generation = {
         let mut generations = state.timer_generations.lock().unwrap();
         let generation = generations.entry(provider.clone()).or_insert(0);
@@ -160,30 +181,46 @@ fn restart_timer(app: &AppHandle, provider: String) {
         *generation
     };
 
-    let settings = state.snapshot();
     let Some(config) = settings.provider(&provider) else {
         return;
     };
     if !(config.shown || config.tray_enabled) || !config.auto_refresh {
+        state
+            .usage_cache
+            .lock()
+            .unwrap()
+            .set_deadline(&provider, None);
         return;
     }
     let interval = Duration::from_secs(config.interval_seconds.max(1));
+    let Ok(wall_interval) = chrono::Duration::from_std(interval) else {
+        return;
+    };
+    let mut wake_at = tokio::time::Instant::now() + interval;
+    state.usage_cache.lock().unwrap().set_deadline(
+        &provider,
+        chrono::Utc::now().checked_add_signed(wall_interval),
+    );
+    drop(settings);
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            tokio::time::sleep(interval).await;
-            let current = app
-                .state::<AppState>()
-                .timer_generations
-                .lock()
-                .unwrap()
-                .get(&provider)
-                .copied();
-            if current != Some(generation) {
+            tokio::time::sleep_until(wake_at).await;
+            fetch_now(app.clone(), provider.clone(), Some((generation, interval))).await;
+            let state = app.state::<AppState>();
+            let settings = state.settings.lock().unwrap();
+            if !settings
+                .provider(&provider)
+                .is_some_and(|entry| state.timer_is_current(entry, generation, interval))
+            {
                 break;
             }
-            fetch_now(app.clone(), provider.clone()).await;
+            wake_at = tokio::time::Instant::now() + interval;
+            state.usage_cache.lock().unwrap().set_deadline(
+                &provider,
+                chrono::Utc::now().checked_add_signed(wall_interval),
+            );
         }
     });
 }
@@ -192,7 +229,7 @@ fn restart_timer(app: &AppHandle, provider: String) {
 /// fetched, in which case nothing happens.
 fn refresh_provider(app: &AppHandle, provider: String) {
     restart_timer(app, provider.clone());
-    tauri::async_runtime::spawn(fetch_now(app.clone(), provider));
+    spawn_fetch(app.clone(), provider);
 }
 
 #[derive(Serialize)]
@@ -458,12 +495,17 @@ pub fn run() {
                     unsafe { ShowWindow(window.hwnd()?.0.cast(), SW_SHOWMINNOACTIVE) };
                 }
             }
+            let usage_cache = usage_cache::UsageCache::load(
+                settings_path.with_file_name(agent_usage_snapshot::FILE_NAME),
+                &settings,
+            );
             app.manage(AppState {
                 settings_path,
                 settings: Mutex::new(settings),
                 in_flight: Mutex::new(requests::Requests::default()),
                 timer_generations: Mutex::new(HashMap::new()),
                 reports: Mutex::new(HashMap::new()),
+                usage_cache: Mutex::new(usage_cache),
                 tray: Mutex::new(tray::TrayState::default()),
             });
             tray::sync(app.handle());
@@ -495,8 +537,13 @@ pub fn run() {
             save_entry,
             remove_entry,
         ])
-        .run(context)
-        .expect("error while running the application");
+        .build(context)
+        .expect("error while building the application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<AppState>().usage_cache.lock().unwrap().close();
+            }
+        });
 }
 
 #[tauri::command]
